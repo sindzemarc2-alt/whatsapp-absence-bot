@@ -1,0 +1,17 @@
+{
+  "myNumber": "237683509250",
+
+  "absenceMessage": "Bonjour 👋. Je suis actuellement absent(e) et indisponible. Je vous répondrai dès que possible. Merci de votre patience.",
+
+  "vipMessage": "Bonjour 👋. Je suis absent(e) actuellement, mais j'ai bien vu votre message prioritaire. Je vous recontacte dès que possible.",
+
+  "vipContacts": {
+    "237655555555@c.us": "Maman",
+    "237677777777@c.us": "Prof ICT202",
+    "237699999999@c.us": "Chef de groupe MyHealth"
+  },
+
+  "ignoreGroups": false,
+
+  "cooldownMinutes": 30
+}

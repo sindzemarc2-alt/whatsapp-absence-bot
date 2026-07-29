@@ -1,0 +1,18 @@
+{
+  "name": "whatsapp-absence-bot",
+  "version": "1.0.0",
+  "description": "Bot WhatsApp de gestion d'absence avec notifications VIP - TP ICT4D",
+  "main": "src/index.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.0.0-rc14",
+    "better-sqlite3": "^11.3.0",
+    "express": "^4.21.2",
+    "pino": "^10.3.1",
+    "qrcode": "^1.5.0",
+    "qrcode-terminal": "^0.12.0"
+  }
+}
