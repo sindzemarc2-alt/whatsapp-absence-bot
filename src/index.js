@@ -6,7 +6,7 @@ const express = require("express");
 const path = require("path");
 
 const { logMessage, canReply, markReplied, getStats } = require("./db");
-const { isAbsent, setAbsent, getCustomAbsenceMessage, setCustomAbsenceMessage, getCustomVipMessage, setCustomVipMessage, getIgnoreGroups, setIgnoreGroups } = require("./state");
+const { isAbsent, setAbsent, getCustomAbsenceMessage, setCustomAbsenceMessage, getCustomVipMessage, setCustomVipMessage, getIgnoreGroups, setIgnoreGroups, getVipContacts, addVipContact, removeVipContact, getWelcomeMessage, setWelcomeMessage, resetWelcomeMessage, isWelcomeEnabled, setWelcomeEnabled } = require("./state");
 
 const configPath = path.join(__dirname, "..", "config.json");
 const config = require(configPath);
@@ -38,11 +38,13 @@ app.listen(port, () => {
 });
 
 function isVip(senderId) {
-  return Object.prototype.hasOwnProperty.call(config.vipContacts, senderId);
+  const vipContacts = { ...config.vipContacts, ...getVipContacts() };
+  return Object.prototype.hasOwnProperty.call(vipContacts, senderId);
 }
 
 function vipName(senderId) {
-  return config.vipContacts[senderId] || null;
+  const vipContacts = { ...config.vipContacts, ...getVipContacts() };
+  return vipContacts[senderId] || null;
 }
 
 function normalizeJid(jid) {
@@ -81,6 +83,24 @@ function extractTarget(msg, messageBody) {
   return null;
 }
 
+function extractTargets(msg, messageBody) {
+  const contextInfo = msg.message.extendedTextMessage?.contextInfo || 
+                      msg.message.imageMessage?.contextInfo || 
+                      msg.message.videoMessage?.contextInfo;
+  const mentionedJids = contextInfo?.mentionedJid || [];
+  const targets = [...new Set(mentionedJids)];
+
+  const parts = messageBody.trim().split(" ");
+  for (let i = 1; i < parts.length; i++) {
+    const num = parts[i].replace(/[^0-9]/g, "");
+    if (num.length > 5) {
+      targets.push(`${num}@s.whatsapp.net`);
+    }
+  }
+
+  return [...new Set(targets)];
+}
+
 async function startBot() {
   const { state, saveCreds } = await useMultiFileAuthState(path.join(__dirname, "..", "data", "session"));
   const { version } = await fetchLatestBaileysVersion();
@@ -113,6 +133,22 @@ async function startBot() {
       botStatus = "connected";
       latestQrDataUrl = null;
       console.log("✅ Bot connecté et prêt avec Baileys !");
+    }
+  });
+
+  sock.ev.on("group-participants.update", async (update) => {
+    if (!isWelcomeEnabled()) return;
+    const message = getWelcomeMessage() || "Bienvenue {name} dans le groupe !";
+    if (!update?.participants?.length) return;
+
+    for (const participant of update.participants) {
+      const memberName = participant.split("@")[0];
+      const welcomeText = formatTemplate(message, memberName);
+      try {
+        await sock.sendMessage(update.id, { text: welcomeText });
+      } catch (err) {
+        console.error("Erreur envoi bienvenue groupe :", err);
+      }
     }
   });
 
@@ -196,6 +232,30 @@ async function startBot() {
           } catch (err) {
             console.error("Erreur /add :", err);
             await sock.sendMessage(remoteJid, { text: `❌ Erreur lors de l'ajout.` });
+          }
+          continue;
+        }
+
+        // --- Commande /removeall /kickall ---
+        if (bodyClean.startsWith("/removeall") || bodyClean.startsWith("/kickall")) {
+          if (!isGroup) {
+            await sock.sendMessage(remoteJid, { text: "⚠️ Cette commande doit être exécutée dans un groupe." });
+            continue;
+          }
+
+          try {
+            const targets = extractTargets(msg, messageBody);
+            if (targets.length === 0) {
+              await sock.sendMessage(remoteJid, { text: "⚠️ Réponds ou mentionne plusieurs personnes, ou envoie leurs numéros après la commande." });
+              continue;
+            }
+
+            await sock.groupParticipantsUpdate(remoteJid, targets, "remove");
+            const removedList = targets.map((jid) => `• ${jid.split("@")[0]}`).join("\n");
+            await sock.sendMessage(remoteJid, { text: `✅ Membres retirés :\n${removedList}` });
+          } catch (err) {
+            console.error("Erreur /removeall :", err);
+            await sock.sendMessage(remoteJid, { text: `❌ Impossible de supprimer ces membres. Vérifie que tu es admin et que le bot peut les retirer.` });
           }
           continue;
         }
@@ -299,29 +359,42 @@ async function startBot() {
 
         // --- Commande /info ---
         if (bodyClean === "/info") {
-          if (!isGroup) {
-            await sock.sendMessage(remoteJid, { text: "⚠️ Cette commande doit être exécutée dans un groupe." });
-            continue;
-          }
+          if (isGroup) {
+            try {
+              const metadata = await sock.groupMetadata(remoteJid);
+              const admins = metadata.participants.filter(p => p.admin).length;
+              const members = metadata.participants.length;
+              const creationDate = new Date(metadata.creation * 1000).toLocaleDateString("fr-FR");
 
-          try {
-            const metadata = await sock.groupMetadata(remoteJid);
-            const admins = metadata.participants.filter(p => p.admin).length;
-            const members = metadata.participants.length;
-            const creationDate = new Date(metadata.creation * 1000).toLocaleDateString("fr-FR");
+              const infoText = `📊 *Informations du groupe*\n\n` +
+                               `📌 *Nom :* ${metadata.subject}\n` +
+                               `👑 *Créateur :* @${metadata.owner ? metadata.owner.split("@")[0] : "Inconnu"}\n` +
+                               `📅 *Créé le :* ${creationDate}\n` +
+                               `👥 *Membres totaux :* ${members}\n` +
+                               `🛡️ *Administrateurs :* ${admins}`;
 
-            const infoText = `📊 *Informations du groupe*\n\n` +
-                             `📌 *Nom :* ${metadata.subject}\n` +
-                             `👑 *Créateur :* @${metadata.owner ? metadata.owner.split("@")[0] : "Inconnu"}\n` +
-                             `📅 *Créé le :* ${creationDate}\n` +
-                             `👥 *Membres totaux :* ${members}\n` +
-                             `🛡️ *Administrateurs :* ${admins}`;
-
-            const ownerJid = metadata.owner ? [metadata.owner] : [];
-            await sock.sendMessage(remoteJid, { text: infoText, mentions: ownerJid });
-          } catch (err) {
-            console.error("Erreur /info :", err);
-            await sock.sendMessage(remoteJid, { text: `❌ Erreur lors de la récupération des infos.` });
+              const ownerJid = metadata.owner ? [metadata.owner] : [];
+              await sock.sendMessage(remoteJid, { text: infoText, mentions: ownerJid });
+            } catch (err) {
+              console.error("Erreur /info groupe :", err);
+              await sock.sendMessage(remoteJid, { text: `❌ Erreur lors de la récupération des infos du groupe.` });
+            }
+          } else {
+            try {
+              const [result] = await sock.onWhatsApp(remoteJid);
+              const isOnWhatsApp = result?.exists;
+              const profilePicture = await sock.profilePictureUrl(remoteJid, "preview").catch(() => undefined);
+              const displayName = msg.pushName || "Inconnu";
+              const infoText = `📌 *Informations du chat privé*\n\n` +
+                               `👤 *Numéro :* ${remoteJid.split("@")[0]}\n` +
+                               `🧑‍💼 *Nom WhatsApp :* ${displayName}\n` +
+                               `📱 *Sur WhatsApp :* ${isOnWhatsApp ? "Oui" : "Non"}\n` +
+                               `🖼️ *Photo :* ${profilePicture || "Indisponible"}`;
+              await sock.sendMessage(remoteJid, { text: infoText });
+            } catch (err) {
+              console.error("Erreur /info privé :", err);
+              await sock.sendMessage(remoteJid, { text: `❌ Impossible de récupérer les informations du contact.` });
+            }
           }
           continue;
         }
@@ -376,6 +449,11 @@ async function startBot() {
         }
 
         if (bodyClean === "/help") {
+          const vipContacts = { ...config.vipContacts, ...getVipContacts() };
+          const vipList = Object.entries(vipContacts)
+            .map(([jid, name]) => `  - ${name} (${jid.split("@")[0]})`)
+            .join("\n") || "Aucun VIP défini.";
+
           await sock.sendMessage(remoteJid, {
             text:
 `📘 Commandes disponibles :
@@ -391,9 +469,91 @@ async function startBot() {
 /ignoregroups on
 /ignoregroups off
 /help
+/delete
+/supprimer
 
-Commandes groupe : /kick /add /promote /demote /tagall /info /mute /unmute`
+Commandes groupe : /kick /add /promote /demote /removeadmin /tagall /info /mute /unmute
+
+Commandes VIP : /addvip <num> <nom>, /removevip <num>, /listvip
+Commandes groupe automatique : /welcome on, /welcome off, /setwelcome <message>
+
+VIP actuels :\n${vipList}`
           });
+          continue;
+        }
+
+        if (bodyClean === "/resetabsent") {
+          setCustomAbsenceMessage(null);
+          await sock.sendMessage(remoteJid, { text: "✅ Message d'absence réinitialisé à la valeur par défaut." });
+          continue;
+        }
+
+        if (bodyClean === "/resetvip") {
+          setCustomVipMessage(null);
+          await sock.sendMessage(remoteJid, { text: "✅ Message VIP réinitialisé à la valeur par défaut." });
+          continue;
+        }
+
+        // --- Commande /addvip ---
+        if (bodyClean.startsWith("/addvip ")) {
+          const args = messageBody.slice(8).trim().split(" ");
+          const num = args.shift();
+          const name = args.join(" ") || num;
+          const jid = normalizeJid(num);
+          if (!num) {
+            await sock.sendMessage(remoteJid, { text: "⚠️ Utilisation : /addvip 2376XXXXXX Nom" });
+            continue;
+          }
+          addVipContact(jid, name);
+          await sock.sendMessage(remoteJid, { text: `✅ VIP ajouté : ${name} (${jid.split("@")[0]})` });
+          continue;
+        }
+
+        // --- Commande /removevip ---
+        if (bodyClean.startsWith("/removevip ")) {
+          const num = messageBody.slice(10).trim();
+          const jid = normalizeJid(num);
+          if (!num) {
+            await sock.sendMessage(remoteJid, { text: "⚠️ Utilisation : /removevip 2376XXXXXX" });
+            continue;
+          }
+          removeVipContact(jid);
+          await sock.sendMessage(remoteJid, { text: `✅ VIP supprimé : ${jid.split("@")[0]}` });
+          continue;
+        }
+
+        // --- Commande /listvip ---
+        if (bodyClean === "/listvip") {
+          const vipContacts = { ...config.vipContacts, ...getVipContacts() };
+          const vipList = Object.entries(vipContacts)
+            .map(([jid, name]) => `• ${name} (${jid.split("@")[0]})`)
+            .join("\n") || "Aucun VIP défini.";
+          await sock.sendMessage(remoteJid, { text: `📌 VIP actuels :\n${vipList}` });
+          continue;
+        }
+
+        // --- Commande /welcome on ---
+        if (bodyClean === "/welcome on") {
+          setWelcomeEnabled(true);
+          await sock.sendMessage(remoteJid, { text: "✅ Bienvenue automatique activée pour les nouveaux membres de groupe." });
+          continue;
+        }
+
+        if (bodyClean === "/welcome off") {
+          setWelcomeEnabled(false);
+          await sock.sendMessage(remoteJid, { text: "✅ Bienvenue automatique désactivée." });
+          continue;
+        }
+
+        // --- Commande /setwelcome ---
+        if (bodyClean.startsWith("/setwelcome ")) {
+          const welcomeText = messageBody.slice(12).trim();
+          if (!welcomeText) {
+            await sock.sendMessage(remoteJid, { text: "⚠️ Utilisation : /setwelcome Bienvenue {name} !" });
+            continue;
+          }
+          setWelcomeMessage(welcomeText);
+          await sock.sendMessage(remoteJid, { text: "✅ Message de bienvenue enregistré." });
           continue;
         }
 
@@ -439,6 +599,32 @@ Commandes groupe : /kick /add /promote /demote /tagall /info /mute /unmute`
           } catch (err) {
             console.error("Erreur /unmute :", err);
             await sock.sendMessage(remoteJid, { text: `❌ Erreur : assurez-vous que le bot est administrateur du groupe.` });
+          }
+          continue;
+        }
+
+        // --- Commande /delete ---
+        if (bodyClean === "/delete" || bodyClean === "/supprimer") {
+          const quoted = msg.message.extendedTextMessage?.contextInfo;
+          const quotedMessageKey = quoted?.stanzaId
+            ? {
+                remoteJid,
+                id: quoted.stanzaId,
+                participant: quoted.participant || remoteJid,
+              }
+            : null;
+
+          if (!quotedMessageKey) {
+            await sock.sendMessage(remoteJid, { text: "⚠️ Réponds au message que tu veux supprimer avec /delete ou /supprimer." });
+            continue;
+          }
+
+          try {
+            await sock.sendMessage(remoteJid, { delete: quotedMessageKey });
+            await sock.sendMessage(remoteJid, { text: "✅ Message supprimé." });
+          } catch (err) {
+            console.error("Erreur /delete :", err);
+            await sock.sendMessage(remoteJid, { text: "❌ Impossible de supprimer le message. Vérifie que tu as les droits nécessaires." });
           }
           continue;
         }

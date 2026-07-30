@@ -13,6 +13,9 @@ function loadState() {
       absenceMessage: null,
       vipMessage: null,
       ignoreGroups: false,
+      vipContacts: {},
+      welcomeMessage: null,
+      welcomeEnabled: false,
     };
   }
 }
@@ -61,4 +64,60 @@ function setIgnoreGroups(value) {
   saveState(state);
 }
 
-module.exports = { isAbsent, setAbsent, getCustomAbsenceMessage, setCustomAbsenceMessage, getCustomVipMessage, setCustomVipMessage, getIgnoreGroups, setIgnoreGroups };
+function getVipContacts() {
+  return state.vipContacts || {};
+}
+
+function addVipContact(jid, name) {
+  state.vipContacts = state.vipContacts || {};
+  state.vipContacts[jid] = name;
+  saveState(state);
+}
+
+function removeVipContact(jid) {
+  state.vipContacts = state.vipContacts || {};
+  delete state.vipContacts[jid];
+  saveState(state);
+}
+
+function getWelcomeMessage() {
+  return state.welcomeMessage || null;
+}
+
+function setWelcomeMessage(text) {
+  state.welcomeMessage = text;
+  saveState(state);
+}
+
+function resetWelcomeMessage() {
+  state.welcomeMessage = null;
+  saveState(state);
+}
+
+function isWelcomeEnabled() {
+  return !!state.welcomeEnabled;
+}
+
+function setWelcomeEnabled(value) {
+  state.welcomeEnabled = value;
+  saveState(state);
+}
+
+module.exports = {
+  isAbsent,
+  setAbsent,
+  getCustomAbsenceMessage,
+  setCustomAbsenceMessage,
+  getCustomVipMessage,
+  setCustomVipMessage,
+  getIgnoreGroups,
+  setIgnoreGroups,
+  getVipContacts,
+  addVipContact,
+  removeVipContact,
+  getWelcomeMessage,
+  setWelcomeMessage,
+  resetWelcomeMessage,
+  isWelcomeEnabled,
+  setWelcomeEnabled,
+};
